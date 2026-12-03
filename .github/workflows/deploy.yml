@@ -2,7 +2,7 @@ name: Build and Push
 
 # Reusable build workflow for services deployed by GitOps. Builds the
 # service's Docker image, pushes it to ECR and GHCR, and notifies Slack
-# (#ci-builds; plus Telegram until the CV-3137 migration ends).
+# (#ci-builds).
 # Image promotion and Kubernetes deployment are handled separately through
 # the GitOps repository and Argo CD.
 #
@@ -12,7 +12,6 @@ name: Build and Push
 #
 # Required org secrets (org-level or repo-level):
 #   SLACK_CI_BOT_TOKEN (github_iac secrets/main.tf, from SSM)
-#   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID (until the Telegram copy is removed)
 #
 # Required org variables:
 #   AWS_DEPLOY_ROLE_ARN — OIDC role with ECR push + EKS access.
@@ -31,7 +30,7 @@ on:
         required: true
         type: string
       service_name:
-        description: Service name used in the image summary and the Slack / Telegram message.
+        description: Service name used in the image summary and the Slack message.
         required: true
         type: string
       ecr_repository:
@@ -226,32 +225,6 @@ jobs:
           if [[ "$RESPONSE" != *'"ok":true'* ]]; then
             echo "::warning::Slack notification failed: $(printf '%s' "$RESPONSE" | grep -o '"error":"[^"]*"' || echo "no response")"
           fi
-
-      - name: Notify Telegram
-        if: always()
-        env:
-          TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TG_CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: |
-          STATUS="✅ Image build successful!"
-          if [[ "${{ job.status }}" != "success" ]]; then
-            STATUS="❌ Image build failed!"
-          fi
-
-          ENV_LABEL="🌍 ${{ inputs.environment }}"
-          if [[ "${{ inputs.environment }}" == "prod" ]]; then
-            ENV_LABEL="🚨 PRODUCTION 🚨"
-          fi
-
-          curl -s -X POST "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" \
-            -d chat_id="-${TG_CHAT}" \
-            -d text="${ENV_LABEL} | ${STATUS}
-
-          Repo: ${{ github.repository }}
-          Service: ${{ inputs.service_name }}
-          Environment: ${{ inputs.environment }}
-          Image: ${{ steps.image.outputs.tag }}
-          Triggered by: ${{ github.actor }}"
 
   bump-gitops:
     needs: build-and-push
