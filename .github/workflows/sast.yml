@@ -23,16 +23,50 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # SonarQube Community Edition has no branch analysis: every scan of a project
+      # replaces its previous result. Each source of scans therefore gets its own
+      # project, so the default-branch project always shows the default branch:
+      #   push to the default branch  -> <repo>               "Cv Api"
+      #   push to another branch      -> <repo>-<branch>      "Cv Api (stage)"
+      #   pull request to <base>      -> <repo>-pr-<base>     "Cv Api (PR to master)"
+      # A PR project holds the last scanned PR to that base; its analysis version
+      # says which one ("PR#12_CV-1234"). The version is set only for PRs: on the
+      # branch projects a version per scan would reset the "new code" period.
       - name: Setup variables
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          PROJECT_KEY="${GITHUB_REPOSITORY##*/}"
-          
-          PROJECT_NAME=$(echo "$PROJECT_KEY" \
+          # Branch names go into a project key and a scanner argument: keep only
+          # characters valid in a Sonar key.
+          sanitize() { printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '-'; }
+
+          REPO="${GITHUB_REPOSITORY##*/}"
+          BASE_NAME=$(echo "$REPO" \
             | tr '_-' ' ' \
             | awk '{for(i=1;i<=NF;i++) $i=toupper(substr($i,1,1)) substr($i,2)}1')
-          
-          echo "PROJECT_KEY=$PROJECT_KEY" >> $GITHUB_ENV
-          echo "PROJECT_NAME=$PROJECT_NAME" >> $GITHUB_ENV
+
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            BASE=$(sanitize "$GITHUB_BASE_REF")
+            PROJECT_KEY="$REPO-pr-$BASE"
+            PROJECT_NAME="$BASE_NAME (PR to $BASE)"
+            PROJECT_VERSION="PR#${PR_NUMBER}_$(sanitize "$GITHUB_HEAD_REF")"
+          elif [ "$GITHUB_REF_NAME" = "$DEFAULT_BRANCH" ]; then
+            PROJECT_KEY="$REPO"
+            PROJECT_NAME="$BASE_NAME"
+          else
+            BRANCH=$(sanitize "$GITHUB_REF_NAME")
+            PROJECT_KEY="$REPO-$BRANCH"
+            PROJECT_NAME="$BASE_NAME ($BRANCH)"
+          fi
+
+          {
+            echo "PROJECT_KEY=$PROJECT_KEY"
+            echo "PROJECT_NAME=$PROJECT_NAME"
+            echo "PROJECT_VERSION_ARG=${PROJECT_VERSION:+-Dsonar.projectVersion=$PROJECT_VERSION}"
+          } >> "$GITHUB_ENV"
+          echo "Sonar project: $PROJECT_KEY ($PROJECT_NAME) ${PROJECT_VERSION:-}"
 
       - name: Sonar Scan
         uses: SonarSource/sonarqube-scan-action@master
@@ -40,6 +74,7 @@ jobs:
           args: >
             -Dsonar.projectKey=${{ env.PROJECT_KEY }}
             "-Dsonar.projectName=${{ env.PROJECT_NAME }}"
+            ${{ env.PROJECT_VERSION_ARG }}
             -Dsonar.sources=.
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}

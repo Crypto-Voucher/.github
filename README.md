@@ -32,7 +32,7 @@ invoke from their own thin wrappers:
 |------------------------|------------------------------------------------------------------|
 | `pr-compliance.yml`    | Branch naming (`CV-\d{4,5}`) + PR description sections check     |
 | `code-quality.yml`     | Node lint + unit tests (`.nvmrc` for version, npm by default)    |
-| `sast.yml`             | Semgrep static analysis with the org's preset rule bundles       |
+| `sast.yml`             | SonarQube scan; separate Sonar projects for the default branch, other branches and PRs |
 | `security-build.yml`   | Trivy FS + config + image scan, CycloneDX SBOM upload to Dependency-Track |
 | `deploy.yml@v1`           | Build → push to ECR+GHCR → `helm upgrade` on EKS → Telegram notify |
 | `deploy.yml@v2`        | Build → push to ECR+GHCR → image summary → Telegram; deployment is promoted manually by GitOps |
@@ -53,6 +53,23 @@ role inside the `production` environment. Roots marked `"apply": false` are
 plan-only. The required check is `terraform / status`. Inputs, root fields and
 the role contract are documented in the header of the file; the roles
 themselves are defined in `gmc_iac/ci-terraform-roles`.
+
+### `sast.yml`
+
+SonarQube Community Edition has no branch analysis, so each scan replaces the
+previous result of its project. The workflow picks the project by what
+triggered the scan, so the default-branch project only ever shows the default
+branch:
+
+| Trigger                       | Project key          | Project name               |
+|-------------------------------|----------------------|----------------------------|
+| push to the default branch    | `<repo>`             | `Cv Api`                   |
+| push to another branch        | `<repo>-<branch>`    | `Cv Api (stage)`           |
+| pull request to `<base>`      | `<repo>-pr-<base>`   | `Cv Api (PR to master)`    |
+
+A PR project holds the last scanned PR to that base; its analysis version
+(`PR#<number>_<branch>`, Activity tab) says which one. Projects are created on
+the first scan, so the CI `SONAR_TOKEN` needs the *Create Projects* permission.
 
 ### Runners
 
